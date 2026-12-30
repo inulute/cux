@@ -28,7 +28,9 @@ Starts at v0.3.10. Earlier releases are on the
 - A seat's login is copied into its profile only while no config directory
   (the shared one or another `~/.claude-*`) is logged in as that seat; one
   refresh token in two places lets the first refresh sign the other out.
-  `--all` likewise refuses a seat whose own profile holds its login.
+  `--all` likewise refuses a seat whose own profile holds its login. That
+  includes automatic rate-limit and threshold swaps of the shared login, so
+  each seat logged in on its own profile is one fewer seat they can move to.
 - A profile left holding an expired token that cux's own refresh of the backup
   revoked gets the backup's login on the next switch to that seat, under the
   same one-place checks. cux recognises such a token from a hashed record of
@@ -50,6 +52,10 @@ Starts at v0.3.10. Earlier releases are on the
 
 ### Fixed
 
+- **A switch no longer fails because of an unrelated directory.** When the
+  login in some `~/.claude-*` cannot be read, and nothing cux knows of runs
+  there and its identity file names another account or none, cux warns and
+  goes on. Where the unreadable login may be the seat's, it still refuses.
 - **cux ignored `CLAUDE_CONFIG_DIR`.** It always read `~/.claude` and, on
   macOS, the unsuffixed Keychain item, while Claude Code used the configured
   directory and that directory's own Keychain item. Under a custom config

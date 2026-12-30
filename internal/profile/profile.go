@@ -21,9 +21,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/inulute/cux/internal/claudecfg"
@@ -113,13 +115,7 @@ func Check(a store.Account) (string, error) {
 // claude started without cux on a directory outside these is not seen. Two
 // directories that store their login in one place count once.
 func ConfigDirs() []string {
-	cands := []string{
-		"",
-		paths.ClaudeDirIn(""),
-		os.Getenv(EnvSharedConfigDir),
-		os.Getenv(paths.EnvClaudeConfigDir),
-	}
-	cands = append(cands, registry.ConfigDirs()...)
+	cands := dirsInUse()
 	matches, _ := filepath.Glob(filepath.Join(paths.Home(), ".claude-*"))
 	sort.Strings(matches)
 	for _, m := range matches {
@@ -141,6 +137,18 @@ func ConfigDirs() []string {
 		out = append(out, d)
 	}
 	return out
+}
+
+// dirsInUse are the configuration directories something runs on, as far as
+// cux can tell, the default one ("") first: ConfigDirs without the profiles
+// that are only found on disk.
+func dirsInUse() []string {
+	return append([]string{
+		"",
+		paths.ClaudeDirIn(""),
+		os.Getenv(EnvSharedConfigDir),
+		os.Getenv(paths.EnvClaudeConfigDir),
+	}, registry.ConfigDirs()...)
 }
 
 // Holder is a configuration directory logged in as a seat.
@@ -253,7 +261,7 @@ func PlanCopy(state *store.State, target store.Account, dir string) (Copy, error
 	if stored != "" {
 		// The identity file can lag the credentials (mid-switch, issue #46),
 		// so look for the token itself too.
-		if h, ok, err := HeldElsewhere(dir, stored); err != nil {
+		if h, ok, err := HeldElsewhere(state, target.Slot, dir, stored, os.Stderr); err != nil {
 			return NoCopy, err
 		} else if ok {
 			return NoCopy, fmt.Errorf(
@@ -339,7 +347,7 @@ func repairsDeadLogin(state *store.State, target store.Account, dir, own string,
 	}
 	// One place per refresh token: the copy would give the backup's token,
 	// or the seat, a second live holder.
-	if _, held, err := HeldElsewhere(dir, stored); err != nil || held {
+	if _, held, err := HeldElsewhere(state, target.Slot, dir, stored, io.Discard); err != nil || held {
 		return false
 	}
 	if _, elsewhere, err := LiveElsewhere(state, target.Slot, dir); err != nil || elsewhere {
@@ -397,13 +405,17 @@ func LiveElsewhere(state *store.State, slot int, configDir string) (string, bool
 }
 
 // HeldElsewhere returns a directory other than configDir whose live login
-// is stored's, the same refresh token. That directory's claude runs on the
-// token, so refreshing stored anywhere else would revoke it there, and only
-// configDir's own login can be handed the new one. It checks by token, not
-// by identity file: a directory logged in as the seat on its own, with
-// another token, is not affected by a refresh of stored, and a directory
-// whose identity file lags its credentials still is.
-func HeldElsewhere(configDir, stored string) (Holder, bool, error) {
+// is stored's, the same refresh token; stored is slot's. That directory's
+// claude runs on the token, so refreshing stored anywhere else would revoke
+// it there, and only configDir's own login can be handed the new one. It
+// checks by token, not by identity file: a directory logged in as the seat on
+// its own, with another token, is not affected by a refresh of stored, and a
+// directory whose identity file lags its credentials still is.
+//
+// A directory whose login cannot be read is an error when it may hold the
+// token (mayHold). Any other is named on warn and passed over, so that one
+// stray ~/.claude-* does not stop every switch and poll.
+func HeldElsewhere(state *store.State, slot int, configDir, stored string, warn io.Writer) (Holder, bool, error) {
 	if !creds.HasRefreshToken(stored) {
 		return Holder{}, false, nil
 	}
@@ -417,14 +429,46 @@ func HeldElsewhere(configDir, stored string) (Holder, bool, error) {
 		case err == nil:
 		case errors.Is(err, creds.ErrNotFound), errors.Is(err, creds.ErrNoAccountToken):
 			continue
-		default:
+		case mayHold(state, slot, d):
 			return Holder{}, false, fmt.Errorf("reading the login in %s: %w", Label(d), err)
+		default:
+			fmt.Fprintf(warn, "cux: cannot read the login in %s, passing over it: nothing cux knows of runs there "+
+				"and it does not say it is slot %d (%v)\n", Label(d), slot, err)
+			continue
 		}
 		if creds.SameLogin(blob, stored) {
 			return Holder{Dir: d, Blob: blob}, true, nil
 		}
 	}
 	return Holder{}, false, nil
+}
+
+// mayHold reports whether configDir, whose login cannot be read, may be
+// where slot's stored token is live: it is in use (where an identity file can
+// lag the credentials, so what it names proves nothing), it is the seat's
+// profile, its identity file names the seat's email, or that file cannot be
+// read either. What is left is a directory found only on disk that names
+// another account or none.
+func mayHold(state *store.State, slot int, configDir string) bool {
+	a := state.Accounts[slot]
+	cands := dirsInUse()
+	if a.Alias != "" {
+		cands = append(cands, Dir(a.Alias))
+	}
+	loc := creds.LiveLocation(configDir)
+	for _, d := range cands {
+		if creds.LiveLocation(d) == loc {
+			return true
+		}
+	}
+	_, id, err := claudecfg.ReadOAuthBlockIn(configDir)
+	switch {
+	case err == nil:
+		return strings.EqualFold(id.EmailAddress, a.Email)
+	case errors.Is(err, claudecfg.ErrNoConfig), errors.Is(err, claudecfg.ErrNoOAuthAccount):
+		return false
+	}
+	return true
 }
 
 // NewerElsewhere returns a directory other than configDir logged in as slot

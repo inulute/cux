@@ -3,6 +3,7 @@ package profile
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -160,10 +161,10 @@ func TestHoldersSkipsLoginsThatCannotRefresh(t *testing.T) {
 	if len(hs) != 1 || hs[0].Dir != Dir("bb") {
 		t.Fatalf("holders = %+v, want only the profile", hs)
 	}
-	if h, held, err := HeldElsewhere("", blob("t1", time.Now())); err != nil || !held || h.Dir != Dir("bb") {
+	if h, held, err := HeldElsewhere(state, a.Slot, "", blob("t1", time.Now()), io.Discard); err != nil || !held || h.Dir != Dir("bb") {
 		t.Fatalf("HeldElsewhere = %+v, %v, %v", h, held, err)
 	}
-	if _, held, _ := HeldElsewhere(Dir("bb"), blob("t1", time.Now())); held {
+	if _, held, _ := HeldElsewhere(state, a.Slot, Dir("bb"), blob("t1", time.Now()), io.Discard); held {
 		t.Fatal("the profile itself is not elsewhere")
 	}
 }
@@ -172,13 +173,13 @@ func TestHoldersSkipsLoginsThatCannotRefresh(t *testing.T) {
 // stored login: refreshing the stored one cannot sign it out.
 func TestHeldElsewhereMatchesByTokenNotByIdentity(t *testing.T) {
 	stored := blob("t1", time.Now())
-	_, a := seat(t, stored)
+	state, a := seat(t, stored)
 	login(t, Dir("bb"), a.Email, blob("own", time.Now()))
-	if _, held, err := HeldElsewhere("", stored); err != nil || held {
+	if _, held, err := HeldElsewhere(state, a.Slot, "", stored, io.Discard); err != nil || held {
 		t.Fatalf("HeldElsewhere = %v, %v; the profile holds another token", held, err)
 	}
 	login(t, "", a.Email, stored)
-	if h, held, err := HeldElsewhere(Dir("bb"), stored); err != nil || !held || h.Dir != "" {
+	if h, held, err := HeldElsewhere(state, a.Slot, Dir("bb"), stored, io.Discard); err != nil || !held || h.Dir != "" {
 		t.Fatalf("HeldElsewhere from the profile = %+v, %v, %v; want the shared login", h, held, err)
 	}
 }
@@ -204,9 +205,9 @@ func TestConfigDirsCountsOneLocationOnce(t *testing.T) {
 // that token.
 func TestHeldElsewhereIgnoresALaggingIdentityFile(t *testing.T) {
 	stored := blob("t1", time.Now())
-	_, a := seat(t, stored)
+	state, a := seat(t, stored)
 	login(t, Dir("spare"), "someone-else@example.com", stored)
-	if h, held, err := HeldElsewhere(Dir(a.Alias), stored); err != nil || !held || h.Dir != Dir("spare") {
+	if h, held, err := HeldElsewhere(state, a.Slot, Dir(a.Alias), stored, io.Discard); err != nil || !held || h.Dir != Dir("spare") {
 		t.Fatalf("HeldElsewhere = %+v, %v, %v; want %s", h, held, err, Dir("spare"))
 	}
 }

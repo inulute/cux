@@ -297,7 +297,9 @@ directories holding one token sign each other out. So:
   login: its Claude Code keeps refreshing it, cux takes the refreshed
   login into its backup, hands a token it refreshed itself to the
   profile, and never copies the login into the shared directory —
-  `--all` to that seat is refused while the profile holds it.
+  `--all` to that seat is refused while the profile holds it. Automatic
+  swaps of the shared login are refused the same way, so each seat logged
+  in on its own profile is one fewer seat they can move to.
 - One exception: when the profile still holds a token cux itself
   revoked — cux refreshed the backup from it and could not hand the
   profile the new one — and that token has expired, `cux switch` copies

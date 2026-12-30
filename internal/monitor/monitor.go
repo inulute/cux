@@ -18,6 +18,7 @@ package monitor
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sync"
 	"time"
@@ -313,7 +314,8 @@ func refreshOne(state *store.State, acct store.Account, others []store.Account) 
 		return usage.AccountUsage{}, err
 	}
 	own := os.Getenv(paths.EnvClaudeConfigDir)
-	holder, held, err := profile.HeldElsewhere(own, blob)
+	// No warning for a directory passed over: a poll runs under claude's TUI.
+	holder, held, err := profile.HeldElsewhere(state, slot, own, blob, io.Discard)
 	if err != nil {
 		return usage.AccountUsage{}, fmt.Errorf("monitor: %w", err)
 	}

@@ -268,7 +268,7 @@ func SwitchTo(identifier string) (from, to store.Account, err error) {
 	at, elsewhere, err := profile.LiveElsewhere(state, target.Slot, os.Getenv(paths.EnvClaudeConfigDir))
 	if err == nil && !elsewhere {
 		var h profile.Holder
-		h, elsewhere, err = profile.HeldElsewhere(os.Getenv(paths.EnvClaudeConfigDir), targetCreds)
+		h, elsewhere, err = profile.HeldElsewhere(state, target.Slot, os.Getenv(paths.EnvClaudeConfigDir), targetCreds, os.Stderr)
 		at = h.Dir
 	}
 	if err != nil {
