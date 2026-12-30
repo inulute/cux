@@ -26,8 +26,8 @@ type LoginFunc func(dir, email string) error
 // ReloginResult describes a completed Relogin.
 type ReloginResult struct {
 	Account store.Account
-	// Live is set when the slot was the live login, which Relogin then
-	// replaced as well, so the sessions on it pick up the new login.
+	// Live is set when the slot was the live login, whose account login
+	// Relogin then replaced as well, so the sessions on it pick it up.
 	Live bool
 }
 
@@ -47,8 +47,9 @@ var ErrReloginWrongAccount = errors.New("switcher: the login is for a different 
 // returns, the identity it wrote is compared with the slot's — email,
 // organization and account UUID — and only a match is imported, into that
 // slot's backups alone. The active slot is never changed. If the slot is the
-// live login, the live credentials are replaced too, since those are the
-// ones that failed.
+// live login, the live credentials get the new login too, since theirs is
+// the one that failed. In both places only the account login is replaced;
+// what is stored next to it, such as MCP server logins, is kept.
 //
 // The usage reading cached for the slot is dropped, so `cux list` stops
 // showing the failure recorded against the old login. The staging directory
@@ -145,14 +146,23 @@ func Relogin(identifier string, login LoginFunc, out io.Writer) (ReloginResult, 
 	// refreshes its token.
 	isLive := isLiveSeat(state, current)
 
-	if err := creds.WriteBackup(current.Slot, current.Email, blob); err != nil {
+	stored, err := creds.ReadBackup(current.Slot, current.Email)
+	if err != nil && !errors.Is(err, creds.ErrNotFound) {
+		return ReloginResult{}, fmt.Errorf("switcher: read slot %d's stored login, nothing was changed: %w", current.Slot, err)
+	}
+	slotBlob, err := creds.WithAccountLogin(stored, blob)
+	if err != nil {
+		// The stored login cannot be parsed, so there is nothing to keep.
+		slotBlob = blob
+	}
+	if err := creds.WriteBackup(current.Slot, current.Email, slotBlob); err != nil {
 		return ReloginResult{}, err
 	}
 	if err := store.WriteOAuthBlockBackup(current.Slot, current.Email, rawOAuth); err != nil {
 		return ReloginResult{}, err
 	}
 	if isLive {
-		if err := creds.WriteLive(blob); err != nil {
+		if err := writeLiveAccountLogin(blob); err != nil {
 			return ReloginResult{}, fmt.Errorf("slot %d is saved, but writing the live login failed: %w", current.Slot, err)
 		}
 		if err := claudecfg.WriteOAuthBlock(rawOAuth); err != nil {
@@ -167,6 +177,22 @@ func Relogin(identifier string, login LoginFunc, out io.Writer) (ReloginResult, 
 		fmt.Fprintf(out, "warning: could not clear the cached usage for slot %d: %v\n", current.Slot, err)
 	}
 	return ReloginResult{Account: current, Live: isLive}, nil
+}
+
+// writeLiveAccountLogin puts blob's account login into the live credentials
+// and keeps their other keys. Credentials that cannot be read or parsed are
+// left as they are: what they hold may still be recoverable by hand.
+func writeLiveAccountLogin(blob string) error {
+	prev, err := creds.ReadLiveRaw()
+	if err != nil && !errors.Is(err, creds.ErrNotFound) {
+		return err
+	}
+	merged, err := creds.WithAccountLogin(prev, blob)
+	if err != nil {
+		return fmt.Errorf("the live credentials were left as they are; "+
+			"repair or remove them, then run `cux relogin` again: %w", err)
+	}
+	return creds.WriteLive(merged)
 }
 
 // isLiveSeat reports whether acct is the seat the live login belongs to,

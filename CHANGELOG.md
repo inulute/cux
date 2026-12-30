@@ -13,7 +13,8 @@ Starts at v0.3.10. Earlier releases are on the
   `relogin` runs `claude auth login` in a private directory, checks the
   login is the slot's account (email, organization and account UUID),
   saves it to that slot only and drops the slot's cached failed reading.
-  The live login is replaced only when it is that same slot.
+  The live login is replaced only when it is that same slot. Only the
+  account login is replaced; MCP server logins stored next to it are kept.
 
 ## v0.3.11 — 2026-08-21
 

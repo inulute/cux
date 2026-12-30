@@ -139,6 +139,54 @@ func ReadLive() (string, error) {
 	return blob, nil
 }
 
+// ReadLiveRaw is ReadLive without the account token requirement: it returns
+// whatever the live credentials hold, for a caller that rewrites the account
+// login and has to keep everything stored next to it.
+func ReadLiveRaw() (string, error) {
+	if runtime.GOOS == "darwin" && !fileBackendForced() {
+		items, err := findMacKeychainItems()
+		if err != nil {
+			return "", err
+		}
+		// The item WriteLive will write to, token or not.
+		it, err := selectLiveItem(items)
+		if err != nil && !errors.Is(err, ErrNoAccountToken) {
+			return "", err
+		}
+		return it.blob, nil
+	}
+	return readLiveFile()
+}
+
+// WithAccountLogin returns dst with its claudeAiOauth block replaced by
+// src's, every other key of dst kept as it was, such as MCP server logins.
+// dst may be "".
+func WithAccountLogin(dst, src string) (string, error) {
+	var srcDoc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(src), &srcDoc); err != nil {
+		return "", fmt.Errorf("creds: parse source login: %w", err)
+	}
+	account, ok := srcDoc["claudeAiOauth"]
+	if !ok {
+		return "", ErrNoAccountToken
+	}
+	doc := map[string]json.RawMessage{}
+	if dst != "" {
+		if err := json.Unmarshal([]byte(dst), &doc); err != nil {
+			return "", fmt.Errorf("creds: parse destination credentials: %w", err)
+		}
+	}
+	if doc == nil { // dst was the JSON value null
+		doc = map[string]json.RawMessage{}
+	}
+	doc["claudeAiOauth"] = account
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return "", fmt.Errorf("creds: marshal: %w", err)
+	}
+	return string(out), nil
+}
+
 // WriteLive replaces the live credential blob Claude Code reads.
 // On macOS it goes to the keychain; on Linux/Windows it goes to the
 // file at ~/.claude/.credentials.json with mode 0600.
