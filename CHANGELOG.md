@@ -18,6 +18,9 @@ Starts at v0.3.10. Earlier releases are on the
 - `cux switch <seat>` opens a shell on the seat's profile, runs the command
   after `--`, or prints the variables for `eval` when there is no terminal.
   `/switch` restarts Claude Code on the profile and resumes the conversation.
+  The transcript is copied over only when the destination has no copy or an
+  earlier part of it. If the two have diverged, neither is changed and cux
+  prints a warning naming both.
 - A session started on a profile stays on profiles: automatic swaps move it to
   the next seat's profile, and `--all` is refused inside it.
 - A terminal-only `/switch` sent to a wrapper from an earlier version refuses
