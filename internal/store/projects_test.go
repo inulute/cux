@@ -148,3 +148,26 @@ func TestProjectLifecycleValidation(t *testing.T) {
 		t.Error("removing an unknown project must be rejected")
 	}
 }
+
+func TestProjectAtFilesystemRootMatchesSubdirectories(t *testing.T) {
+	s := projectFixture(t)
+	root := string(filepath.Separator)
+	if err := s.AddProject("everywhere", root); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AssignProjectSlot("everywhere", 3); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, cwd := range []string{root, filepath.Join(root, "tmp"), filepath.Join(root, "srv", "data")} {
+		p := s.ProjectFor(cwd)
+		if p == nil || p.Name != "everywhere" {
+			t.Errorf("ProjectFor(%q) = %v, want project everywhere", cwd, p)
+		}
+	}
+
+	// A more specific project still wins over the root project.
+	if p := s.ProjectFor("/work/alpha/sub"); p == nil || p.Name != "alpha" {
+		t.Errorf("ProjectFor nested = %v, want project alpha", p)
+	}
+}

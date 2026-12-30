@@ -169,7 +169,10 @@ func dirContains(root, path string) bool {
 	if root == path {
 		return true
 	}
-	return strings.HasPrefix(path, root+string(filepath.Separator))
+	// A root that already ends in a separator ("/" or "C:\") must not
+	// gain a second one, or no cleaned path can match the prefix.
+	prefix := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
+	return strings.HasPrefix(path, prefix)
 }
 
 // PoolForCwd is PoolFor for the current working directory — the shape
