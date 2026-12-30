@@ -139,6 +139,54 @@ func ReadLive() (string, error) {
 	return blob, nil
 }
 
+// ReadLiveRaw is ReadLive without the account token requirement: it returns
+// whatever the live credentials hold, for a caller that rewrites the account
+// login and has to keep everything stored next to it.
+func ReadLiveRaw() (string, error) {
+	if runtime.GOOS == "darwin" && !fileBackendForced() {
+		items, err := findMacKeychainItems()
+		if err != nil {
+			return "", err
+		}
+		// The item WriteLive will write to, token or not.
+		it, err := selectLiveItem(items)
+		if err != nil && !errors.Is(err, ErrNoAccountToken) {
+			return "", err
+		}
+		return it.blob, nil
+	}
+	return readLiveFile()
+}
+
+// WithAccountLogin returns dst with its claudeAiOauth block replaced by
+// src's, every other key of dst kept as it was, such as MCP server logins.
+// dst may be "".
+func WithAccountLogin(dst, src string) (string, error) {
+	var srcDoc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(src), &srcDoc); err != nil {
+		return "", fmt.Errorf("creds: parse source login: %w", err)
+	}
+	account, ok := srcDoc["claudeAiOauth"]
+	if !ok {
+		return "", ErrNoAccountToken
+	}
+	doc := map[string]json.RawMessage{}
+	if dst != "" {
+		if err := json.Unmarshal([]byte(dst), &doc); err != nil {
+			return "", fmt.Errorf("creds: parse destination credentials: %w", err)
+		}
+	}
+	if doc == nil { // dst was the JSON value null
+		doc = map[string]json.RawMessage{}
+	}
+	doc["claudeAiOauth"] = account
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return "", fmt.Errorf("creds: marshal: %w", err)
+	}
+	return string(out), nil
+}
+
 // WriteLive replaces the live credential blob Claude Code reads.
 // On macOS it goes to the keychain; on Linux/Windows it goes to the
 // file at ~/.claude/.credentials.json with mode 0600.
@@ -716,6 +764,75 @@ func writeLiveMacOS(blob string) error {
 		return fmt.Errorf("creds: security add %q: %w (%s)", service, err, out)
 	}
 	return nil
+}
+
+// --- A login staged in its own config directory ---------------------------
+
+// loginKeychainService is the Keychain service Claude Code stores a login
+// under when it runs with CLAUDE_CONFIG_DIR=dir: the classic name plus the
+// first 8 hex digits of sha256(dir). The default directory keeps the
+// unsuffixed name, which is why a login staged this way never touches the
+// live item.
+func loginKeychainService(dir string) string {
+	sum := sha256.Sum256([]byte(dir))
+	return macKeychainServices[0] + "-" + hex.EncodeToString(sum[:])[:8]
+}
+
+// ReadLoginAt returns the credentials a `claude auth login` run with
+// CLAUDE_CONFIG_DIR=dir stored: the suffixed Keychain item on macOS (see
+// loginKeychainService), dir/.credentials.json elsewhere. On macOS the file
+// is still tried when no item exists, since that is where Claude Code goes
+// when the Keychain is unavailable. Credentials without an account token
+// come back as ErrNoAccountToken, as from ReadLive.
+func ReadLoginAt(dir string) (string, error) {
+	if runtime.GOOS == "darwin" && !fileBackendForced() {
+		blob, err := readMacKeychainSecret(loginKeychainService(dir))
+		if err == nil {
+			if err := requireAccountToken(blob); err != nil {
+				return "", err
+			}
+			return blob, nil
+		}
+		if !errors.Is(err, errKeychainItemAbsent) {
+			return "", err
+		}
+	}
+	path := filepath.Join(dir, ".credentials.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("creds: read %s: %w", path, err)
+	}
+	if err := requireAccountToken(string(b)); err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// DeleteLoginAt removes the Keychain item a login staged in dir left behind
+// on macOS. The directory itself, and any credentials file in it, are the
+// caller's to remove. Missing items are not an error.
+func DeleteLoginAt(dir string) error {
+	if runtime.GOOS != "darwin" || fileBackendForced() {
+		return nil
+	}
+	service := loginKeychainService(dir)
+	// One item per service is what Claude Code writes, but a retried login
+	// under another account name would add a second; delete until none is
+	// left, with a bound so a failing `security` cannot spin.
+	for range 8 {
+		out, err := exec.Command("security", "delete-generic-password", "-s", service).CombinedOutput()
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) && ee.ExitCode() == keychainExitNotFound {
+				return nil
+			}
+			return fmt.Errorf("creds: security delete %q: %w (%s)", service, err, strings.TrimSpace(string(out)))
+		}
+	}
+	return fmt.Errorf("creds: security delete %q: items remain after 8 deletions", service)
 }
 
 // --- Linux/Windows live (file) --------------------------------------------
